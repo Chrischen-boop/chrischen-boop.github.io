@@ -42,7 +42,7 @@ export function parseHealth(text) {
 
 // 活動量設定已經假設了一部分日常活動（TDEE − BMR×1.2），只有超過的部分按比例加回
 export function activityBonus(targets, activeKcal) {
-  if (!activeKcal) return 0;
+  if (!activeKcal || targets.dailyKcal == null) return 0;
   const assumed = targets.tdee - Math.round(targets.bmr * 1.2);
   return Math.max(0, Math.round((activeKcal - assumed) * EAT_BACK_RATIO));
 }

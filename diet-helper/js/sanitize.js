@@ -34,6 +34,7 @@ function cleanProfile(p) {
   const out = {};
   const nickname = cleanNickname(p.nickname);
   if (nickname) out.nickname = nickname;
+  if (p.care === 'yes' || p.care === 'no') out.care = p.care;
   if (p.sex === 'male' || p.sex === 'female') out.sex = p.sex;
   for (const [k, min, max] of [['age', 12, 100], ['heightCm', 120, 230], ['weightKg', 20, 300], ['goalWeightKg', 20, 300]]) {
     const n = num(p[k], min, max);

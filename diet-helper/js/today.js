@@ -17,7 +17,8 @@ export function mealSummary(items) {
 }
 
 export function tileAmount({ eatenKcal, plannedKcal }, target) {
-  return !eatenKcal && plannedKcal ? `計畫 ${fmt(plannedKcal)}` : `${fmt(eatenKcal + plannedKcal)} / ${fmt(target)}`;
+  if (!eatenKcal && plannedKcal) return `計畫 ${fmt(plannedKcal)}`;
+  return target == null ? fmt(eatenKcal + plannedKcal) : `${fmt(eatenKcal + plannedKcal)} / ${fmt(target)}`;
 }
 
 export function nextMeal(day, isToday, nowMeal) {

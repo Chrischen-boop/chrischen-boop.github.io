@@ -280,6 +280,26 @@ button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px soli
 .steps li::before { content: counter(step); flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; }
 .steps .muted { font-size: 13px; }
 
+/* 啟動失敗 */
+.boot-error { margin-top: 48px; text-align: center; }
+.boot-error h1 { font-size: 24px; margin: 4px 0 8px; }
+
+/* 熱量估算說明 */
+[hidden] { display: none !important; }
+.plan-card { background: var(--planned-soft); box-shadow: none; }
+.plan-card p { margin: 4px 0 0; font-size: 14px; }
+.plan-card .plan-q { margin-top: 12px; font-weight: 650; }
+.plan-card ul, .care-list, .info-card ul, .info-card ol { margin: 6px 0 12px; padding-left: 20px; font-size: 14px; }
+.plan-card small { display: block; margin-top: 10px; color: var(--text); }
+.care-list { margin: 0; color: var(--text); }
+.info-card { font-size: 15px; }
+.info-card p { margin: 0 0 8px; }
+.info-card li { margin-bottom: 6px; }
+.info-card > :last-child { margin-bottom: 0; }
+.linkbtn { min-height: 44px; }
+.linkbtn.center { display: block; width: 100%; text-align: center; font-weight: 500; font-size: 13px; color: var(--muted); }
+.target-preview strong { font-size: 16px; }
+
 /* 同步 */
 .sync-state { margin: 0 0 4px; font-size: 15px; }
 .sync-state.ok { color: var(--accent); }

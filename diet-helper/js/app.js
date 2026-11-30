@@ -1,4 +1,4 @@
-import { calcTargets, isProfileComplete, MEALS, MEAL_LABEL, DEFAULT_RATIO } from './calc.js';
+import { calcTargets, isProfileComplete, ADULT_AGE, MEALS, MEAL_LABEL, DEFAULT_RATIO } from './calc.js';
 import { createStore, todayKey } from './store.js';
 import { searchFoods } from './foods.js';
 import { CATEGORIES, CATEGORY_BY_ID } from './combos.js';
@@ -7,6 +7,7 @@ import { fetchNearby, distanceM } from './places.js';
 import * as fs from './filesync.js';
 import { cleanNickname, NICKNAME_MAX } from './sanitize.js';
 import { CHANNEL } from './channel.js';
+import { PLAN_TEXT, CARE_ITEMS } from './plan.js';
 import { headline, mealSummary, nextMeal, tileAmount, barParts } from './today.js';
 import { detectDevice, appUrl, isStandalone, INSTALL_STEPS } from './install.js';
 import { EMPTY_CONTENT, buildCatalog, fetchContent, noticeKey } from './content.js';
@@ -60,11 +61,12 @@ function dayGoal(date) {
   const t = targets();
   const h = store.getHealth(date);
   const bonus = activityBonus(t, h?.activeKcal);
-  return { goal: t.dailyKcal + bonus, bonus, health: h };
+  return { goal: t.dailyKcal == null ? null : t.dailyKcal + bonus, bonus, health: h };
 }
-// 這一餐還能吃多少：取「餐的剩餘」與「整天剩餘」較小者
+// 這一餐還能吃多少：取「餐的剩餘」與「整天剩餘」較小者；沒有目標時回傳 null
 function mealBudget(date, meal) {
   const t = targets();
+  if (t.dailyKcal == null) return null;
   const tot = store.dayTotals(date);
   const bm = tot.byMeal[meal];
   const mealLeft = t.meals[meal] - bm.eatenKcal - bm.plannedKcal;
@@ -241,10 +243,11 @@ function renderToday() {
   const today = todayKey();
   const tot = store.dayTotals(date);
   const { goal, bonus, health } = dayGoal(date);
-  const left = goal - tot.eatenKcal;
-  const over = left < 0;
+  const hasGoal = goal != null;
+  const left = hasGoal ? goal - tot.eatenKcal : null;
+  const over = hasGoal && left < 0;
   const day = store.getDay(date);
-  const pPct = Math.min(100, Math.round(tot.eatenProtein / t.protein * 100));
+  const pPct = hasGoal ? Math.min(100, Math.round(tot.eatenProtein / t.protein * 100)) : 0;
   const when = date === today ? 'today' : date > today ? 'future' : 'past';
   const main = barParts(tot.eatenKcal, tot.plannedKcal, goal);
   const next = nextMeal(day, when === 'today', defaultMealNow());
@@ -258,43 +261,45 @@ function renderToday() {
     </div>
 
     <section class="hero ${over ? 'over' : ''}">
-      <div class="hero-lbl">${over ? '已超過' : '還可以吃'}</div>
+      <div class="hero-lbl">${!hasGoal ? '已記錄' : over ? '已超過' : '還可以吃'}</div>
       <div class="hero-row">
-        <div><span class="hero-num num">${fmt(Math.abs(left))}</span> 大卡</div>
-        <div class="hero-side num">已吃 ${fmt(tot.eatenKcal)}${tot.plannedKcal ? `<br>計畫 ${fmt(tot.plannedKcal)}` : ''}<br>目標 ${fmt(goal)}</div>
+        <div><span class="hero-num num">${fmt(hasGoal ? Math.abs(left) : tot.eatenKcal)}</span> 大卡</div>
+        <div class="hero-side num">${[hasGoal && `已吃 ${fmt(tot.eatenKcal)}`, tot.plannedKcal && `計畫 ${fmt(tot.plannedKcal)}`, hasGoal && `${t.mode === 'maintain' ? '維持' : '目標'}約 ${fmt(goal)}`].filter(Boolean).join('<br>')}</div>
       </div>
-      <div class="hero-bar"><i style="width:${main.eaten}%"></i><i class="plan" style="width:${main.planned}%"></i></div>
+      ${hasGoal ? `<div class="hero-bar"><i style="width:${main.eaten}%"></i><i class="plan" style="width:${main.planned}%"></i></div>` : ''}
     </section>
+    ${planCard(t)}
 
     <div class="tiles2">
-      <section class="mini"><span>💪 蛋白質</span><b class="num">${fmt(tot.eatenProtein)} / ${t.protein} g</b>
-        <div class="bar"><i style="width:${pPct}%"></i></div></section>
-      ${health ? `<section class="mini"><span>⌚ 運動加回</span><b class="num">${bonus > 0 ? `+${fmt(bonus)} 大卡` : '未加回'}</b>
+      <section class="mini"><span>💪 蛋白質</span><b class="num">${fmt(tot.eatenProtein)}${hasGoal ? ` / ${t.protein}` : ''} g</b>
+        ${hasGoal ? `<div class="bar"><i style="width:${pPct}%"></i></div>` : '<small>今天的記錄</small>'}</section>
+      ${health ? `<section class="mini"><span>${hasGoal ? '⌚ 運動加回' : '⌚ 活動'}</span><b class="num">${hasGoal ? (bonus > 0 ? `+${fmt(bonus)} 大卡` : '未加回') : '已記錄'}</b>
         <small class="num">${[health.activeKcal != null ? `活動 ${fmt(health.activeKcal)}` : '', health.steps != null ? `${fmt(health.steps)} 步` : ''].filter(Boolean).join(' · ')}</small></section>`
       : `<section class="mini"><span>🗓️ 計畫中</span><b class="num">${fmt(tot.plannedKcal)} 大卡</b><small>吃完記得按 ✓</small></section>`}
     </div>
 
     <div class="meal-grid">
       ${MEALS.map(m => {
-        const bm = tot.byMeal[m], items = day[m] || [], target = t.meals[m];
+        const bm = tot.byMeal[m], items = day[m] || [], target = t.meals?.[m] ?? null;
         const w = barParts(bm.eatenKcal, bm.plannedKcal, target);
-        const mealOver = bm.eatenKcal + bm.plannedKcal > target;
+        const mealOver = target != null && bm.eatenKcal + bm.plannedKcal > target;
         return `
         <section class="tile meal-${m}" data-meal="${m}">
           <button class="tile-main" data-open aria-label="${MEAL_LABEL[m]}，${esc(tileAmount(bm, target))} 大卡，查看內容">
             <span class="tile-top"><span class="tile-ico" aria-hidden="true">${MEAL_ICON[m]}</span><span class="tile-amt num ${mealOver ? 'over' : ''}">${tileAmount(bm, target)}</span></span>
             <b>${MEAL_LABEL[m]}</b>
             <span class="tile-sum">${esc(mealSummary(items))}</span>
-            <span class="tile-bar"><i style="width:${w.eaten}%"></i><i class="plan" style="width:${w.planned}%"></i></span>
+            ${target == null ? '' : `<span class="tile-bar"><i style="width:${w.eaten}%"></i><i class="plan" style="width:${w.planned}%"></i></span>`}
           </button>
           <button class="tile-add" data-add aria-label="記錄${MEAL_LABEL[m]}">＋</button>
         </section>`;
       }).join('')}
     </div>
     <button class="btn cta block" data-next>📍 ${MEAL_LABEL[next]}吃什麼？</button>
-    <p class="note">熱量與蛋白質皆為估計值，僅供參考</p>`;
+    <button class="linkbtn center" data-info>熱量與蛋白質都是估算值，看看怎麼算 ›</button>`;
 
   bindDateNav();
+  bindPlan();
   $view.querySelector('.bell').onclick = openBoard;
   $view.querySelector('[data-next]').onclick = () => openSuggest(next);
   $view.querySelectorAll('.tile').forEach(el => {
@@ -304,6 +309,47 @@ function renderToday() {
   });
 }
 
+// 沒有目標、維持體重，或還沒回答健康問題時的說明
+function planCard(t) {
+  if (!t.reason) return '';
+  const [title, text] = PLAN_TEXT[t.reason];
+  return `<section class="card plan-card"><b>${title}</b><p>${text}</p>
+    ${t.reason === 'unanswered' ? `<p class="plan-q">有下面任何一種情況嗎？</p>
+      <ul>${CARE_ITEMS.map(x => `<li>${x}</li>`).join('')}</ul>
+      <div class="row2"><button class="btn soft" data-care="no">都沒有</button><button class="btn ghost" data-care="yes">有，或不確定</button></div>
+      <small class="muted">只會記下「沒有」或「有／不確定」，不會自動傳出去；如果你存了備份，備份裡也會有這個答案。之後可以到「我的」修改。</small>` : ''}
+  </section>`;
+}
+function bindPlan() {
+  $view.querySelector('[data-info]')?.addEventListener('click', openPlanInfo);
+  $view.querySelectorAll('.plan-card [data-care]').forEach(b => b.onclick = () => {
+    store.setProfile({ care: b.dataset.care });
+    toast('已儲存，之後可以到「我的」修改');
+    render();
+  });
+}
+
+function openPlanInfo() {
+  openSheet('熱量怎麼算？', `
+    <section class="card info-card">
+      <p><b>這只是估算值，不能保證準確。</b>就算身體條件差不多，每個人的消耗也可能不同。</p>
+      <ol>
+        <li>依性別、年齡、身高和體重，用 Mifflin-St Jeor 公式估算身體休息時消耗的熱量。</li>
+        <li>再依活動量，估算一天總共消耗多少。活動量選太高，結果也會太高。</li>
+        <li><b>想減重：</b>少算 500 大卡，但女性不低於 1,200、男性不低於 1,500。<br><b>已達標或想增重：</b>不會少算。</li>
+        <li>食物熱量、蛋白質目標、每餐比例和運動加回，也都只是估算。</li>
+      </ol>
+    </section>
+    <section class="card info-card">
+      <b>這些人不要使用 App 的減重目標，請先問醫師或營養師</b>
+      <ul><li>未滿 18 歲，或想減重的 65 歲以上長者</li><li>體重過輕</li>${CARE_ITEMS.map(x => `<li>${x}</li>`).join('')}</ul>
+    </section>
+    <section class="card info-card">
+      <p>先記錄 2～4 週，看整體變化，不要只看一兩天。體重沒有變化時，不要馬上再少吃。</p>
+      <p><b>如果瘦太快、頭暈、沒力或月經異常，不要繼續少吃，請去看醫師。如果昏倒、胸痛或意識不清，請馬上打 119。</b></p>
+    </section>`, { keepPage: ui.tab !== 'today' });
+}
+
 // 一餐的完整內容：吃了、修改、刪除、找吃法、記錄
 function openMeal(meal) {
   const date = ui.date;
@@ -311,7 +357,7 @@ function openMeal(meal) {
     const items = store.getDay(date)[meal] || [];
     const bm = store.dayTotals(date).byMeal[meal];
     const body = openSheet(`${MEAL_ICON[meal]} ${MEAL_LABEL[meal]}`, `
-      <p class="sheet-sub num">${tileAmount(bm, targets().meals[meal])} 大卡</p>
+      <p class="sheet-sub num">${tileAmount(bm, targets().meals?.[meal] ?? null)} 大卡</p>
       <section class="card" style="padding:4px 14px">${items.length ? `<ul class="entries">${items.map(e => entryRow(e)).join('')}</ul>` : '<p class="empty" style="padding:14px 0">還沒有安排</p>'}</section>
       <div class="meal-actions">
         <button class="btn primary" data-suggest>📍 這餐吃什麼？</button>
@@ -363,6 +409,7 @@ function openSuggest(meal) {
 
   const budgetPill = () => {
     const b = mealBudget(ui.date, meal);
+    if (b == null) return '';
     return b >= 0
       ? `<span class="budget-pill num">這餐還有 ${fmt(b)} 大卡</span>`
       : `<span class="budget-pill over num">這餐已超過 ${fmt(-b)} 大卡</span>`;
@@ -417,7 +464,7 @@ function openSuggest(meal) {
            <div class="small muted num">${cat.icon} ${cat.label} · ${place.distance} 公尺</div>
            <a class="linkbtn" style="display:inline-block;text-decoration:none" target="_blank" rel="noopener noreferrer"
               href="https://maps.apple.com/?q=${encodeURIComponent(place.name)}&ll=${Number(place.lat)},${Number(place.lon)}">在地圖開啟 ›</a></div>`
-      : `<div class="group-title">${cat.icon} ${cat.label}的減脂吃法</div>`;
+      : `<div class="group-title">${cat.icon} ${cat.label}的建議吃法</div>`;
     const html = budgetPill() + head + combos.map((c, i) => `
       <div class="combo ${c.fits ? '' : 'miss'}">
         <div class="combo-head"><b>${esc(c.name)}</b><span class="num">${fmt(c.kcal)} 大卡</span></div>
@@ -559,7 +606,8 @@ function renderLog() {
     <section class="card kpis">
       <div><b class="num">${fmt(tot.eatenKcal)}</b><span>已吃大卡</span></div>
       <div><b class="num">${fmt(tot.plannedKcal)}</b><span>計畫大卡</span></div>
-      <div><b class="num">${fmt(dayGoal(date).goal - tot.eatenKcal)}</b><span>剩餘大卡</span></div>
+      ${dayGoal(date).goal == null ? `<div><b class="num">${fmt(tot.eatenProtein)}</b><span>蛋白質（g）</span></div>`
+        : `<div><b class="num">${fmt(dayGoal(date).goal - tot.eatenKcal)}</b><span>剩餘大卡</span></div>`}
     </section>
     <button class="btn cta block" data-addnow style="margin-bottom:16px">＋ 記錄食物</button>
     ${used.length ? used.map(m => `
@@ -628,7 +676,7 @@ function weightChart(weights, goal) {
   const pts = weights.slice(-30);
   if (pts.length < 2) return `<p class="empty" style="text-align:center">記錄兩天以上就會出現趨勢圖</p>`;
   const W = 320, H = 190, L = 34, R = 10, T = 12, B = 24;
-  const vals = pts.map(p => p.kg).concat(goal);
+  const vals = pts.map(p => p.kg).concat(goal ?? []);
   let min = Math.floor(Math.min(...vals) - 1), max = Math.ceil(Math.max(...vals) + 1);
   const x = i => L + (W - L - R) * i / (pts.length - 1);
   const y = v => T + (H - T - B) * (max - v) / (max - min);
@@ -636,7 +684,7 @@ function weightChart(weights, goal) {
   const md = d => d.slice(5).replace('-', '/');
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="體重趨勢圖">
     ${ticks.map(v => `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(0)}</text>`).join('')}
-    <line class="goal" x1="${L}" x2="${W - R}" y1="${y(goal)}" y2="${y(goal)}"/>
+    ${goal == null ? '' : `<line class="goal" x1="${L}" x2="${W - R}" y1="${y(goal)}" y2="${y(goal)}"/>`}
     <polyline class="line" points="${pts.map((p, i) => `${x(i)},${y(p.kg)}`).join(' ')}"/>
     ${pts.map((p, i) => `<circle class="pt" cx="${x(i)}" cy="${y(p.kg)}" r="3.5"/>`).join('')}
     <text x="${L}" y="${H - 6}">${md(pts[0].date)}</text>
@@ -652,16 +700,18 @@ function renderWeight() {
   const todayW = ws.find(w => w.date === today);
   const first = ws[0]?.kg ?? p.weightKg;
   const cur = p.weightKg;
-  const toGo = Math.round((cur - p.goalWeightKg) * 10) / 10;
+  const t = targets();
+  const showGoal = t.mode !== 'none'; // 不適合減重的人，不顯示目標和差距
+  const toGo = Math.round(Math.abs(cur - p.goalWeightKg) * 10) / 10;
   $view.innerHTML = `
     <div class="topbar"><h1>體重</h1></div>
     <section class="hero weight-hero">
       <div class="hero-lbl">目前體重</div>
       <div class="hero-row">
         <div><span class="hero-num num">${esc(cur)}</span> 公斤</div>
-        <div class="hero-side num">目標 ${esc(p.goalWeightKg)}<br>${toGo > 0 ? `還差 ${toGo}` : '已達成 🎉'}</div>
+        ${showGoal ? `<div class="hero-side num">目標 ${esc(p.goalWeightKg)}<br>${t.reason === 'reached' ? '已達成 🎉' : `還差 ${toGo}`}</div>` : ''}
       </div>
-      ${ws.length ? `<p class="hero-note">從 ${esc(first)} 公斤開始，變化 <b class="num">${(Math.round((cur - first) * 10) / 10).toFixed(1)}</b> 公斤</p>` : ''}
+      ${ws.length && showGoal ? `<p class="hero-note">從 ${esc(first)} 公斤開始，變化 <b class="num">${(Math.round((cur - first) * 10) / 10).toFixed(1)}</b> 公斤</p>` : ''}
     </section>
     <section class="card">
       <label class="field" style="margin:0"><span>今天的體重（公斤）</span>
@@ -672,17 +722,18 @@ function renderWeight() {
       </label>
       <div class="err" data-werr hidden></div>
     </section>
-    <section class="card">${weightChart(ws, p.goalWeightKg)}</section>
+    <section class="card">${weightChart(ws, showGoal ? p.goalWeightKg : null)}</section>
     ${ws.length ? `<div class="group-title">歷史記錄</div><section class="card" style="padding:4px 14px"><ul class="wlist">
       ${ws.slice().reverse().slice(0, 30).map(w => `<li><span>${esc(dateLabel(w.date))}</span><b class="num">${esc(w.kg)} 公斤</b></li>`).join('')}
     </ul></section>` : ''}
-    <p class="note">體重更新後，每日熱量目標會自動重新計算</p>`;
+    ${showGoal ? '<p class="note">體重更新後，熱量估算值會自動重新計算</p>' : ''}`;
   $view.querySelector('[data-wsave]').onclick = () => {
     const v = Number($view.querySelector('[data-w]').value);
     const err = $view.querySelector('[data-werr]');
     if (!(v >= 20 && v <= 300)) { err.hidden = false; err.textContent = '請輸入 20～300 之間的體重'; return; }
     store.addWeight(today, v);
-    toast(`已記錄 ${v} 公斤，目標調整為每日 ${calcTargets(store.getState().profile).dailyKcal} 大卡`);
+    const next = targets();
+    toast(`已記錄 ${v} 公斤${next.dailyKcal == null ? '' : `，每日估算約 ${fmt(next.dailyKcal)} 大卡`}`);
     render();
   };
 }
@@ -696,7 +747,7 @@ function renderSetup(first) {
   const v = k => esc(p[k] ?? '');
   $view.innerHTML = `
     ${first ? `<div class="welcome"><h1>歡迎使用${CHANNEL.appName} 🥗</h1>
-      <p>先填一些基本資料，我會幫你算出每天、每餐該吃多少。</p></div>
+      <p>先填一些基本資料，我會先看看適不適合使用熱量估算。</p></div>
       ${isStandalone() ? '' : `<button type="button" class="install-link" data-install>
         <span class="install-ico">📲</span><span><b>建議先加入主畫面，再填資料</b><br><span class="small muted">按這裡看教學，之後就能像 App 一樣打開</span></span><span class="chev">›</span></button>`}`
       : `<div class="topbar"><h1>我的設定</h1></div>`}
@@ -715,18 +766,26 @@ function renderSetup(first) {
       </div>
       <div class="row2">
         <label class="field"><span>目前體重（公斤）</span><input class="input num" name="weightKg" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${v('weightKg')}"></label>
-        <label class="field"><span>目標體重（公斤）</span><input class="input num" name="goalWeightKg" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${v('goalWeightKg')}"></label>
+        <label class="field" data-adult><span>目標體重（公斤）</span><input class="input num" name="goalWeightKg" type="number" inputmode="decimal" step="0.1" min="30" max="300" value="${v('goalWeightKg')}"></label>
       </div>
       <label class="field"><span>平常活動量</span>
         <select class="input" name="activity">
           <option value="" disabled ${p.activity ? '' : 'selected'}>請選擇</option>
           ${Object.entries(ACT_LABEL).map(([k, l]) => `<option value="${k}" ${p.activity === k ? 'selected' : ''}>${l}</option>`).join('')}
         </select></label>
+      <div class="field" data-adult><span>有下面任何一種情況嗎？</span>
+        <ul class="care-list">${CARE_ITEMS.map(x => `<li>${x}</li>`).join('')}</ul>
+        <div class="seg" data-careseg>
+          <button type="button" data-v="no" class="${p.care === 'no' ? 'on' : ''}">都沒有</button>
+          <button type="button" data-v="yes" class="${p.care === 'yes' ? 'on' : ''}">有，或不確定</button>
+        </div>
+        <small class="muted">只會記下「沒有」或「有／不確定」，不會自動傳出去；如果你存了備份，備份裡也會有這個答案。</small></div>
       <div class="field"><span>每餐熱量比例（%）</span>
         <div class="row4">${MEALS.map(m => `<label class="field" style="margin:0"><span class="small">${MEAL_LABEL[m]}</span>
           <input class="input num" name="r_${m}" type="number" inputmode="numeric" min="0" max="100" value="${Math.round(ratio[m] * 100)}"></label>`).join('')}</div>
       </div>
       <div class="target-preview" data-preview></div>
+      <button type="button" class="linkbtn" data-info>熱量怎麼算？哪些人不適合？›</button>
       <div class="err" data-err hidden></div>
       <button class="btn primary block" type="submit">${first ? '開始使用' : '儲存設定'}</button>
     </form>
@@ -753,6 +812,7 @@ function renderSetup(first) {
       <p class="note">飲控小幫手的建議僅供參考，不能取代醫師或營養師的專業意見</p>`}`;
   bindSync($view);
   bindHealth($view);
+  bindPlan();
   $view.querySelector('[data-install]')?.addEventListener('click', openInstallGuide);
   $view.querySelector('[data-board]')?.addEventListener('click', openBoard);
   $view.querySelector('[data-locoff]')?.addEventListener('click', () => {
@@ -761,12 +821,14 @@ function renderSetup(first) {
   $view.querySelector('[data-foodclean]')?.addEventListener('click', openFoodCleaner);
 
   const form = $view.querySelector('[data-form]');
-  let sex = p.sex;
+  let sex = p.sex, care = p.care;
   const read = () => {
     const fd = new FormData(form);
     const n = k => Number(fd.get(k));
     const mealRatio = Object.fromEntries(MEALS.map(m => [m, n('r_' + m) / 100]));
-    return { nickname: cleanNickname(fd.get('nickname')), sex, age: n('age'), heightCm: n('heightCm'), weightKg: n('weightKg'), goalWeightKg: n('goalWeightKg'), activity: fd.get('activity'), mealRatio };
+    const minor = n('age') > 0 && n('age') < ADULT_AGE;
+    return { nickname: cleanNickname(fd.get('nickname')), sex, care: minor ? p.care : care, age: n('age'), heightCm: n('heightCm'), weightKg: n('weightKg'),
+      goalWeightKg: minor ? p.goalWeightKg || n('weightKg') : n('goalWeightKg'), activity: fd.get('activity'), mealRatio };
   };
   const validate = d => {
     if (!d.sex) return '請選擇性別';
@@ -775,6 +837,7 @@ function renderSetup(first) {
     if (!(d.weightKg >= 30 && d.weightKg <= 300)) return '體重請填 30～300 公斤';
     if (!(d.goalWeightKg >= 30 && d.goalWeightKg <= 300)) return '目標體重請填 30～300 公斤';
     if (!d.activity) return '請選擇活動量';
+    if (d.age >= ADULT_AGE && !d.care) return '請回答健康問題';
     const sum = Math.round(MEALS.reduce((a, m) => a + d.mealRatio[m] * 100, 0));
     if (sum !== 100) return `每餐比例加起來要是 100%（目前 ${sum}%）`;
     return null;
@@ -782,15 +845,23 @@ function renderSetup(first) {
   const preview = () => {
     const d = read();
     const el = $view.querySelector('[data-preview]');
-    if (validate(d)) { el.innerHTML = '填完資料後，這裡會顯示你的每日目標'; return; }
+    form.querySelectorAll('[data-adult]').forEach(x => { x.hidden = d.age > 0 && d.age < ADULT_AGE; });
+    if (validate(d)) { el.innerHTML = '填完資料後，這裡會顯示適不適合使用熱量估算'; return; }
     const t = calcTargets(d);
-    el.innerHTML = `每日目標 <b class="num">${fmt(t.dailyKcal)}</b> 大卡 · 蛋白質 ${t.protein} g<br>
-      <span class="small muted num">每日消耗約 ${fmt(t.tdee)} 大卡，少吃約 ${fmt(t.tdee - t.dailyKcal)} 大卡${t.dailyKcal > t.tdee - 500 ? '（已套用最低熱量保護）' : ''}</span><br>
+    const why = t.reason ? `<strong>${PLAN_TEXT[t.reason][0]}</strong><br><span class="small">${PLAN_TEXT[t.reason][1]}</span>` : '';
+    if (t.dailyKcal == null) { el.innerHTML = why; return; }
+    el.innerHTML = `${why ? why + '<br>' : ''}${t.mode === 'maintain' ? '維持體重約' : '每日目標約'} <b class="num">${fmt(t.dailyKcal)}</b> 大卡 · 蛋白質約 ${t.protein} g<br>
+      <span class="small muted num">估計每日消耗約 ${fmt(t.tdee)} 大卡${t.mode === 'lose' ? `，少算約 ${fmt(t.tdee - t.dailyKcal)} 大卡` : ''}</span><br>
       <span class="small muted num">${MEALS.map(m => `${MEAL_LABEL[m]} ${t.meals[m]}`).join(' · ')}</span>`;
   };
   form.querySelectorAll('[data-sex] button').forEach(b => b.onclick = () => {
     sex = b.dataset.v;
     form.querySelectorAll('[data-sex] button').forEach(x => x.classList.toggle('on', x === b));
+    preview();
+  });
+  form.querySelectorAll('[data-careseg] button').forEach(b => b.onclick = () => {
+    care = b.dataset.v;
+    form.querySelectorAll('[data-careseg] button').forEach(x => x.classList.toggle('on', x === b));
     preview();
   });
   form.addEventListener('input', preview);

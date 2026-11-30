@@ -4,6 +4,6 @@ import { COMBOS } from './combos.js';
 export function suggestForMeal(categoryId, remainingKcal, combos = COMBOS) {
   const list = combos[categoryId] || combos.restaurant;
   return list
-    .map(c => ({ ...c, fits: c.kcal <= remainingKcal }))
+    .map(c => ({ ...c, fits: remainingKcal == null || c.kcal <= remainingKcal }))
     .sort((a, b) => (b.fits - a.fits) || (a.fits ? b.protein - a.protein : a.kcal - b.kcal));
 }

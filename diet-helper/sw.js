@@ -1,11 +1,11 @@
 // 正式版與測試版共用網域，只能清理自己的快取
 const IS_BETA = self.location.pathname.endsWith('/beta/sw.js');
 const PREFIX = IS_BETA ? 'diet-helper-beta-v' : 'diet-helper-v';
-const CACHE = PREFIX + '13';
+const CACHE = PREFIX + '14';
 const BASE = new URL('./', self.location).pathname;
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/apple-touch-icon.png',
-  'js/app.js', 'js/calc.js', 'js/store.js', 'js/foods.js', 'js/combos.js', 'js/suggest.js', 'js/places.js', 'js/filesync.js', 'js/health.js', 'js/sanitize.js',
-  'js/channel.js', 'js/content.js', 'js/install.js', 'js/today.js', 'content.json'];
+  'js/boot.js', 'js/app.js', 'js/calc.js', 'js/store.js', 'js/foods.js', 'js/combos.js', 'js/suggest.js', 'js/places.js', 'js/filesync.js', 'js/health.js', 'js/sanitize.js',
+  'js/channel.js', 'js/content.js', 'js/install.js', 'js/today.js', 'js/plan.js', 'content.json'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
