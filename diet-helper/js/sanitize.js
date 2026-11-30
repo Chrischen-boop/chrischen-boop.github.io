@@ -14,6 +14,14 @@ const whole = (v, max) => Math.round(num(v, 0, max) ?? 0);
 const safeId = v => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : 'i' + Math.random().toString(36).slice(2, 12));
 const iso = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
+// 綽號：最多 12 個字，移除換行和看不見的控制字元
+export const NICKNAME_MAX = 12;
+export function cleanNickname(v) {
+  if (typeof v !== 'string') return '';
+  const t = v.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').trim();
+  return [...t].slice(0, NICKNAME_MAX).join('').trim();
+}
+
 export function isDateKey(v) {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const [y, m, d] = v.split('-').map(Number);
@@ -24,6 +32,8 @@ export function isDateKey(v) {
 function cleanProfile(p) {
   if (!isObj(p)) return null;
   const out = {};
+  const nickname = cleanNickname(p.nickname);
+  if (nickname) out.nickname = nickname;
   if (p.sex === 'male' || p.sex === 'female') out.sex = p.sex;
   for (const [k, min, max] of [['age', 12, 100], ['heightCm', 120, 230], ['weightKg', 20, 300], ['goalWeightKg', 20, 300]]) {
     const n = num(p[k], min, max);

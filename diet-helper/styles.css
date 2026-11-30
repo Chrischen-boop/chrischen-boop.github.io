@@ -51,7 +51,7 @@ button { cursor: pointer; }
 
 /* 頁首 */
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 14px; }
-.topbar h1 { font-size: 25px; line-height: 1.25; margin: 0; letter-spacing: .01em; }
+.topbar h1 { overflow-wrap: anywhere; font-size: 25px; line-height: 1.25; margin: 0; letter-spacing: .01em; }
 .datenav { display: flex; align-items: center; gap: 2px; background: var(--surface); border-radius: 999px; padding: 3px; box-shadow: var(--shadow); }
 .datenav button { border: 0; background: none; min-width: 40px; height: 38px; border-radius: 999px; font-size: 15px; }
 .datenav .date-label { min-width: 88px; font-weight: 600; }

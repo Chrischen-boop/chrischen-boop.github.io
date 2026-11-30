@@ -5,6 +5,7 @@ import { CATEGORIES, CATEGORY_BY_ID } from './combos.js';
 import { suggestForMeal } from './suggest.js';
 import { fetchNearby, distanceM } from './places.js';
 import * as fs from './filesync.js';
+import { cleanNickname, NICKNAME_MAX } from './sanitize.js';
 import { CHANNEL } from './channel.js';
 import { headline, mealSummary, nextMeal, tileAmount, barParts } from './today.js';
 import { detectDevice, appUrl, isStandalone, INSTALL_STEPS } from './install.js';
@@ -247,11 +248,12 @@ function renderToday() {
   const when = date === today ? 'today' : date > today ? 'future' : 'past';
   const main = barParts(tot.eatenKcal, tot.plannedKcal, goal);
   const next = nextMeal(day, when === 'today', defaultMealNow());
+  const nick = store.getState().profile.nickname;
   const unread = shared.notices[0] && !noticeSeen(shared.notices[0]);
 
   $view.innerHTML = `
     <div class="topbar today-top">
-      <div class="today-title">${dateNav(date)}<h1>${headline({ when, eaten: tot.eatenKcal, left })}</h1></div>
+      <div class="today-title">${dateNav(date)}<h1>${nick && when === 'today' ? `${esc(nick)}，` : ''}${headline({ when, eaten: tot.eatenKcal, left })}</h1></div>
       <button class="bell" data-board aria-label="公告欄${unread ? '，有新公告' : ''}">📢${unread ? '<i></i>' : ''}</button>
     </div>
 
@@ -699,6 +701,9 @@ function renderSetup(first) {
         <span class="install-ico">📲</span><span><b>建議先加入主畫面，再填資料</b><br><span class="small muted">按這裡看教學，之後就能像 App 一樣打開</span></span><span class="chev">›</span></button>`}`
       : `<div class="topbar"><h1>我的設定</h1></div>`}
     <form class="card" data-form novalidate>
+      <label class="field"><span>綽號或名字（可以不填）</span>
+        <input class="input" name="nickname" type="text" maxlength="${NICKNAME_MAX}" autocomplete="off" value="${v('nickname')}" placeholder="想讓 App 怎麼叫你？">
+        <small class="muted">只會顯示在你的 App，不會自動傳給管理員。建議不要填全名；如果你存了備份，備份裡也會有這個名字。</small></label>
       <div class="field"><span>性別</span>
         <div class="seg" data-sex>
           <button type="button" data-v="female" class="${p.sex === 'female' ? 'on' : ''}">女性</button>
@@ -761,7 +766,7 @@ function renderSetup(first) {
     const fd = new FormData(form);
     const n = k => Number(fd.get(k));
     const mealRatio = Object.fromEntries(MEALS.map(m => [m, n('r_' + m) / 100]));
-    return { sex, age: n('age'), heightCm: n('heightCm'), weightKg: n('weightKg'), goalWeightKg: n('goalWeightKg'), activity: fd.get('activity'), mealRatio };
+    return { nickname: cleanNickname(fd.get('nickname')), sex, age: n('age'), heightCm: n('heightCm'), weightKg: n('weightKg'), goalWeightKg: n('goalWeightKg'), activity: fd.get('activity'), mealRatio };
   };
   const validate = d => {
     if (!d.sex) return '請選擇性別';
