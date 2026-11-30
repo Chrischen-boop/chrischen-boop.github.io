@@ -6,6 +6,8 @@ import { suggestForMeal } from './suggest.js';
 import { fetchNearby, distanceM } from './places.js';
 import * as fs from './filesync.js';
 import { CHANNEL } from './channel.js';
+import { headline, mealSummary, nextMeal, tileAmount, barParts } from './today.js';
+import { detectDevice, appUrl, isStandalone, INSTALL_STEPS } from './install.js';
 import { EMPTY_CONTENT, buildCatalog, fetchContent, noticeKey } from './content.js';
 import { parseHealth, activityBonus, HEALTH_FILE, DEFAULT_TIMES, normTimes, dueSyncTime } from './health.js';
 
@@ -80,7 +82,9 @@ function toast(msg) {
 
 // ---------- 底部面板 ----------
 let sheetOnClose = null;
-function openSheet(title, bodyHTML, { onBack, onClose } = {}) {
+let sheetKeepPage = false; // 關閉後不重畫頁面，避免清掉正在填的表單
+function openSheet(title, bodyHTML, { onBack, onClose, keepPage = false } = {}) {
+  sheetKeepPage = keepPage;
   sheetOnClose = onClose || null;
   const head = `
         ${onBack ? `<button class="icon-btn" data-back aria-label="返回">${ICON.back}</button>` : ''}
@@ -113,7 +117,8 @@ function closeSheet() {
   document.body.style.overflow = '';
   const cb = sheetOnClose; sheetOnClose = null;
   cb?.();
-  render();
+  if (!sheetKeepPage) render();
+  sheetKeepPage = false;
 }
 
 // ---------- 主繪製 ----------
@@ -134,17 +139,13 @@ const noticeSeen = n => { try { return localStorage.getItem(SEEN_KEY) === notice
 const markNoticeSeen = n => { try { localStorage.setItem(SEEN_KEY, noticeKey(n)); } catch { /* 下次會再顯示 */ } };
 function noticeCard() {
   const n = shared.notices[0];
-  if (!n) return;
+  if (!n || noticeSeen(n)) return; // 看過後，從右上角的 📢 查看
   const el = document.createElement('section');
-  if (noticeSeen(n)) {
-    el.innerHTML = `<button class="board-link" data-board><span>📢 公告欄</span><span class="num">${shared.notices.length} 則 ›</span></button>`;
-  } else {
-    el.className = 'card notice-card';
-    el.innerHTML = `<div class="notice-head"><b>📢 ${esc(n.title)}</b>
-      <button class="icon-btn" data-hide aria-label="關閉公告">${ICON.x}</button></div><p>${esc(n.body)}</p>
-      <button class="linkbtn" data-board>查看所有公告（${shared.notices.length}）›</button>`;
-    el.querySelector('[data-hide]').onclick = () => { markNoticeSeen(n); render(); };
-  }
+  el.className = 'card notice-card';
+  el.innerHTML = `<div class="notice-head"><b>📢 ${esc(n.title)}</b>
+    <button class="icon-btn" data-hide aria-label="關閉公告">${ICON.x}</button></div><p>${esc(n.body)}</p>
+    <button class="linkbtn" data-board>查看所有公告（${shared.notices.length}）›</button>`;
+  el.querySelector('[data-hide]').onclick = () => { markNoticeSeen(n); render(); };
   el.querySelector('[data-board]').onclick = openBoard;
   $view.querySelector('.topbar').after(el);
 }
@@ -156,7 +157,30 @@ function openBoard() {
     <article class="card notice-card">
       <div class="small muted num">${esc(n.date.replaceAll('-', '/'))}${i === 0 ? ' <span class="tag-new">最新</span>' : ''}</div>
       <b>${esc(n.title)}</b><p>${esc(n.body)}</p>
-    </article>`).join('') : '<div class="status">目前沒有公告</div>');
+    </article>`).join('') : '<div class="status">目前沒有公告</div>', { keepPage: ui.tab !== 'today' });
+}
+
+// ---------- 加入主畫面教學 ----------
+function openInstallGuide() {
+  const device = detectDevice(navigator.userAgent);
+  const url = appUrl(location.href);
+  const body = openSheet('加入主畫面', `
+    ${device.inApp ? `<div class="notice"><b>你現在用的是其他 App 裡的瀏覽器，可能沒辦法加入主畫面。</b><br>請先複製下面的網址，再貼到 ${INSTALL_STEPS[device.os].browser} 打開。</div>` : ''}
+    <div class="seg" data-os style="margin-bottom:12px">${Object.entries(INSTALL_STEPS).map(([k, g]) => `<button type="button" data-v="${k}">${g.label}</button>`).join('')}</div>
+    <ol class="card steps" data-steps></ol>
+    <div class="notice"><b>最後一步：從主畫面打開 App，再填資料。</b><br>瀏覽器和主畫面的資料可能是分開的。如果先在這裡填，從主畫面打開後可能要重填。</div>
+    <button class="btn soft block" data-copyurl>複製網址</button>
+    <p class="note" style="user-select:all;-webkit-user-select:all;overflow-wrap:anywhere">${esc(url)}</p>`, { keepPage: true });
+  const show = os => {
+    body.querySelectorAll('[data-os] button').forEach(b => b.classList.toggle('on', b.dataset.v === os));
+    body.querySelector('[data-steps]').innerHTML = INSTALL_STEPS[os].steps.map(t => `<li><div>${t}</div></li>`).join('');
+  };
+  body.querySelectorAll('[data-os] button').forEach(b => b.onclick = () => show(b.dataset.v));
+  body.querySelector('[data-copyurl]').onclick = async () => {
+    try { await navigator.clipboard.writeText(url); toast('已複製網址'); }
+    catch { toast('沒有複製成功，請長按下面的網址複製'); }
+  };
+  show(device.os);
 }
 
 // 頁面上方的同步提醒（設定頁本身已有完整狀態，不重複顯示）
@@ -192,99 +216,112 @@ $tabs.addEventListener('click', e => {
 });
 
 // ---------- 今天 ----------
-function ringSVG(eaten, planned, goal) {
-  const r = 52, c = 2 * Math.PI * r;
-  const ef = Math.min(eaten / goal, 1), pf = Math.min((eaten + planned) / goal, 1);
-  return `<svg viewBox="0 0 128 128" aria-hidden="true">
-    <circle class="track" cx="64" cy="64" r="${r}"/>
-    <circle class="planned" cx="64" cy="64" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - pf)}"/>
-    <circle class="eaten" cx="64" cy="64" r="${r}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - ef)}"/>
-  </svg>`;
-}
+const MEAL_ICON = { breakfast: '🍳', lunch: '🍱', dinner: '🍜', snack: '🍎' };
+const dateNav = date => `<div class="datenav">
+  <button data-d="-1" aria-label="前一天">‹</button>
+  <button class="date-label" data-d="0" aria-label="${esc(dateLabel(date))}，回到今天">${esc(dateLabel(date))}</button>
+  <button data-d="1" aria-label="後一天">›</button>
+</div>`;
+const bindDateNav = () => $view.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+  const d = Number(b.dataset.d);
+  ui.date = d === 0 ? todayKey() : shiftDate(ui.date, d);
+  render();
+});
+const entryRow = (e, extra = '') => `<li class="entry ${esc(e.status)}">
+  <button class="name name-btn" data-edit="${esc(e.id)}" ${extra}>${esc(e.name)}</button>
+  <span class="kcal num">${fmt(e.kcal)} · ${esc(e.protein)}g</span>
+  ${e.status === 'planned' ? `<button class="icon-btn ok" data-eat="${esc(e.id)}" ${extra} aria-label="標記為已吃">${ICON.check}</button>` : ''}
+  <button class="icon-btn" data-del="${esc(e.id)}" ${extra} aria-label="刪除">${ICON.x}</button>
+</li>`;
 
 function renderToday() {
   const t = targets();
   const date = ui.date;
+  const today = todayKey();
   const tot = store.dayTotals(date);
   const { goal, bonus, health } = dayGoal(date);
   const left = goal - tot.eatenKcal;
   const over = left < 0;
   const day = store.getDay(date);
   const pPct = Math.min(100, Math.round(tot.eatenProtein / t.protein * 100));
+  const when = date === today ? 'today' : date > today ? 'future' : 'past';
+  const main = barParts(tot.eatenKcal, tot.plannedKcal, goal);
+  const next = nextMeal(day, when === 'today', defaultMealNow());
+  const unread = shared.notices[0] && !noticeSeen(shared.notices[0]);
 
   $view.innerHTML = `
-    <div class="topbar">
-      <h1>${CHANNEL.appName}</h1>
-      <div class="datenav">
-        <button data-d="-1" aria-label="前一天">‹</button>
-        <button class="date-label" data-d="0">${esc(dateLabel(date))}</button>
-        <button data-d="1" aria-label="後一天">›</button>
-      </div>
+    <div class="topbar today-top">
+      <div class="today-title">${dateNav(date)}<h1>${headline({ when, eaten: tot.eatenKcal, left })}</h1></div>
+      <button class="bell" data-board aria-label="公告欄${unread ? '，有新公告' : ''}">📢${unread ? '<i></i>' : ''}</button>
     </div>
 
-    <section class="card summary">
-      <div class="ring ${over ? 'over' : ''}">
-        ${ringSVG(tot.eatenKcal, tot.plannedKcal, goal)}
-        <div class="ring-center">
-          <span class="lbl">${over ? '已超過' : '還可以吃'}</span>
-          <span class="big num">${fmt(Math.abs(left))}</span>
-          <span class="lbl">大卡</span>
-        </div>
+    <section class="hero ${over ? 'over' : ''}">
+      <div class="hero-lbl">${over ? '已超過' : '還可以吃'}</div>
+      <div class="hero-row">
+        <div><span class="hero-num num">${fmt(Math.abs(left))}</span> 大卡</div>
+        <div class="hero-side num">已吃 ${fmt(tot.eatenKcal)}${tot.plannedKcal ? `<br>計畫 ${fmt(tot.plannedKcal)}` : ''}<br>目標 ${fmt(goal)}</div>
       </div>
-      <div class="stats">
-        <div class="stat"><span><i class="dot" style="background:var(--accent)"></i>已吃</span><b class="num">${fmt(tot.eatenKcal)}</b></div>
-        <div class="stat"><span><i class="dot" style="background:var(--planned)"></i>計畫中</span><b class="num">${fmt(tot.plannedKcal)}</b></div>
-        <div class="stat"><span class="muted">今日目標</span><b class="num">${fmt(goal)}</b></div>
-        <div>
-          <div class="stat"><span class="muted">蛋白質</span><b class="num">${fmt(tot.eatenProtein)} / ${t.protein} g</b></div>
-          <div class="bar"><i style="width:${pPct}%"></i></div>
-        </div>
-      </div>
+      <div class="hero-bar"><i style="width:${main.eaten}%"></i><i class="plan" style="width:${main.planned}%"></i></div>
     </section>
-    ${health ? `<section class="card health-line">
-      <span>⌚</span>
-      <span class="num">${health.activeKcal != null ? `活動 ${fmt(health.activeKcal)} 大卡` : ''}${health.steps != null ? ` · ${fmt(health.steps)} 步` : ''}</span>
-      <b class="num">${bonus > 0 ? `+${fmt(bonus)} 大卡` : '未加回'}</b>
-    </section>` : ''}
 
-    ${MEALS.map(m => {
-      const bm = tot.byMeal[m];
-      const items = day[m] || [];
-      return `
-      <section class="card meal" data-meal="${m}">
-        <div class="meal-head">
-          <h2>${MEAL_LABEL[m]}</h2>
-          <span class="budget num" ${bm.eatenKcal + bm.plannedKcal > t.meals[m] ? 'style="color:var(--warn);font-weight:600"' : ''}>${fmt(bm.eatenKcal + bm.plannedKcal)} / ${fmt(t.meals[m])} 大卡</span>
-        </div>
-        ${items.length ? `<ul class="entries">${items.map(e => `
-          <li class="entry ${esc(e.status)}">
-            <button class="name name-btn" data-edit="${esc(e.id)}">${esc(e.name)}</button>
-            <span class="kcal num">${fmt(e.kcal)}</span>
-            ${e.status === 'planned' ? `<button class="icon-btn ok" data-eat="${esc(e.id)}" aria-label="標記為已吃">${ICON.check}</button>` : ''}
-            <button class="icon-btn" data-del="${esc(e.id)}" aria-label="刪除">${ICON.x}</button>
-          </li>`).join('')}</ul>`
-        : `<p class="empty">還沒有安排</p>`}
-        <div class="meal-actions">
-          <button class="btn soft" data-suggest>📍 這餐吃什麼？</button>
-          <button class="btn ghost" data-add>＋ 記錄</button>
-        </div>
-      </section>`;
-    }).join('')}
+    <div class="tiles2">
+      <section class="mini"><span>💪 蛋白質</span><b class="num">${fmt(tot.eatenProtein)} / ${t.protein} g</b>
+        <div class="bar"><i style="width:${pPct}%"></i></div></section>
+      ${health ? `<section class="mini"><span>⌚ 運動加回</span><b class="num">${bonus > 0 ? `+${fmt(bonus)} 大卡` : '未加回'}</b>
+        <small class="num">${[health.activeKcal != null ? `活動 ${fmt(health.activeKcal)}` : '', health.steps != null ? `${fmt(health.steps)} 步` : ''].filter(Boolean).join(' · ')}</small></section>`
+      : `<section class="mini"><span>🗓️ 計畫中</span><b class="num">${fmt(tot.plannedKcal)} 大卡</b><small>吃完記得按 ✓</small></section>`}
+    </div>
+
+    <div class="meal-grid">
+      ${MEALS.map(m => {
+        const bm = tot.byMeal[m], items = day[m] || [], target = t.meals[m];
+        const w = barParts(bm.eatenKcal, bm.plannedKcal, target);
+        const mealOver = bm.eatenKcal + bm.plannedKcal > target;
+        return `
+        <section class="tile meal-${m}" data-meal="${m}">
+          <button class="tile-main" data-open aria-label="${MEAL_LABEL[m]}，${esc(tileAmount(bm, target))} 大卡，查看內容">
+            <span class="tile-top"><span class="tile-ico" aria-hidden="true">${MEAL_ICON[m]}</span><span class="tile-amt num ${mealOver ? 'over' : ''}">${tileAmount(bm, target)}</span></span>
+            <b>${MEAL_LABEL[m]}</b>
+            <span class="tile-sum">${esc(mealSummary(items))}</span>
+            <span class="tile-bar"><i style="width:${w.eaten}%"></i><i class="plan" style="width:${w.planned}%"></i></span>
+          </button>
+          <button class="tile-add" data-add aria-label="記錄${MEAL_LABEL[m]}">＋</button>
+        </section>`;
+      }).join('')}
+    </div>
+    <button class="btn cta block" data-next>📍 ${MEAL_LABEL[next]}吃什麼？</button>
     <p class="note">熱量與蛋白質皆為估計值，僅供參考</p>`;
 
-  $view.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
-    const d = Number(b.dataset.d);
-    ui.date = d === 0 ? todayKey() : shiftDate(ui.date, d);
-    render();
+  bindDateNav();
+  $view.querySelector('.bell').onclick = openBoard;
+  $view.querySelector('[data-next]').onclick = () => openSuggest(next);
+  $view.querySelectorAll('.tile').forEach(el => {
+    const m = el.dataset.meal;
+    el.querySelector('[data-open]').onclick = () => openMeal(m);
+    el.querySelector('[data-add]').onclick = () => openAddFood(m);
   });
-  $view.querySelectorAll('.meal').forEach(card => {
-    const m = card.dataset.meal;
-    card.querySelectorAll('[data-eat]').forEach(b => b.onclick = () => { store.markEaten(date, m, b.dataset.eat); toast('已記成吃了'); render(); });
-    card.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { store.removeEntry(date, m, b.dataset.del); render(); });
-    card.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEditEntry(date, m, b.dataset.edit));
-    card.querySelector('[data-suggest]').onclick = () => openSuggest(m);
-    card.querySelector('[data-add]').onclick = () => openAddFood(m);
-  });
+}
+
+// 一餐的完整內容：吃了、修改、刪除、找吃法、記錄
+function openMeal(meal) {
+  const date = ui.date;
+  const draw = () => {
+    const items = store.getDay(date)[meal] || [];
+    const bm = store.dayTotals(date).byMeal[meal];
+    const body = openSheet(`${MEAL_ICON[meal]} ${MEAL_LABEL[meal]}`, `
+      <p class="sheet-sub num">${tileAmount(bm, targets().meals[meal])} 大卡</p>
+      <section class="card" style="padding:4px 14px">${items.length ? `<ul class="entries">${items.map(e => entryRow(e)).join('')}</ul>` : '<p class="empty" style="padding:14px 0">還沒有安排</p>'}</section>
+      <div class="meal-actions">
+        <button class="btn primary" data-suggest>📍 這餐吃什麼？</button>
+        <button class="btn soft" data-add>＋ 記錄</button>
+      </div>`);
+    body.querySelectorAll('[data-eat]').forEach(b => b.onclick = () => { store.markEaten(date, meal, b.dataset.eat); toast('已記成吃了'); draw(); });
+    body.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { store.removeEntry(date, meal, b.dataset.del); draw(); });
+    body.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openEditEntry(date, meal, b.dataset.edit));
+    body.querySelector('[data-suggest]').onclick = () => openSuggest(meal);
+    body.querySelector('[data-add]').onclick = () => openAddFood(meal);
+  };
+  draw();
 }
 
 // ---------- 這餐吃什麼 ----------
@@ -514,37 +551,22 @@ function renderLog() {
   const date = ui.date;
   const day = store.getDay(date);
   const tot = store.dayTotals(date);
-  const t = targets();
-  const rows = MEALS.flatMap(m => (day[m] || []).map(e => ({ ...e, meal: m })));
+  const used = MEALS.filter(m => (day[m] || []).length);
   $view.innerHTML = `
-    <div class="topbar">
-      <h1>飲食記錄</h1>
-      <div class="datenav">
-        <button data-d="-1" aria-label="前一天">‹</button>
-        <button class="date-label" data-d="0">${esc(dateLabel(date))}</button>
-        <button data-d="1" aria-label="後一天">›</button>
-      </div>
-    </div>
-    <button class="btn primary block" data-addnow style="margin-bottom:12px">＋ 記錄食物</button>
-    <section class="card">
-      <div class="kpis">
-        <div><b class="num">${fmt(tot.eatenKcal)}</b><span>已吃大卡</span></div>
-        <div><b class="num">${fmt(tot.plannedKcal)}</b><span>計畫大卡</span></div>
-        <div><b class="num">${fmt(dayGoal(date).goal - tot.eatenKcal)}</b><span>剩餘大卡</span></div>
-      </div>
+    <div class="topbar"><h1>飲食記錄</h1>${dateNav(date)}</div>
+    <section class="card kpis">
+      <div><b class="num">${fmt(tot.eatenKcal)}</b><span>已吃大卡</span></div>
+      <div><b class="num">${fmt(tot.plannedKcal)}</b><span>計畫大卡</span></div>
+      <div><b class="num">${fmt(dayGoal(date).goal - tot.eatenKcal)}</b><span>剩餘大卡</span></div>
     </section>
-    ${rows.length ? MEALS.filter(m => (day[m] || []).length).map(m => `
-      <div class="group-title">${MEAL_LABEL[m]} · <span class="num">${fmt(tot.byMeal[m].eatenKcal)}</span> 大卡</div>
-      <section class="card" style="padding:4px 14px"><ul class="entries">
-        ${day[m].map(e => `<li class="entry ${esc(e.status)}"><button class="name name-btn" data-edit="${esc(e.id)}" data-m="${m}">${esc(e.name)}</button>
-          <span class="kcal num">${fmt(e.kcal)} · ${esc(e.protein)}g</span>
-          ${e.status === 'planned' ? `<button class="icon-btn ok" data-eat="${esc(e.id)}" data-m="${m}" aria-label="標記為已吃">${ICON.check}</button>` : ''}
-          <button class="icon-btn" data-del="${esc(e.id)}" data-m="${m}" aria-label="刪除">${ICON.x}</button></li>`).join('')}
-      </ul></section>`).join('')
-    : `<p class="empty" style="text-align:center;margin-top:28px">這天還沒有任何記錄</p>`}`;
-  $view.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
-    const d = Number(b.dataset.d); ui.date = d === 0 ? todayKey() : shiftDate(ui.date, d); render();
-  });
+    <button class="btn cta block" data-addnow style="margin-bottom:16px">＋ 記錄食物</button>
+    ${used.length ? used.map(m => `
+      <section class="log-meal meal-${m}">
+        <div class="log-head"><span>${MEAL_ICON[m]} <b>${MEAL_LABEL[m]}</b></span><span class="num">已吃 ${fmt(tot.byMeal[m].eatenKcal)} 大卡</span></div>
+        <ul class="entries">${day[m].map(e => entryRow(e, `data-m="${m}"`)).join('')}</ul>
+      </section>`).join('')
+    : `<div class="blank"><span>🍽️</span><p>這天還沒有任何記錄</p></div>`}`;
+  bindDateNav();
   $view.querySelector('[data-addnow]').onclick = () => openAddFood(defaultMealNow());
   $view.querySelectorAll('[data-eat]').forEach(b => b.onclick = () => { store.markEaten(date, b.dataset.m, b.dataset.eat); render(); });
   $view.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { store.removeEntry(date, b.dataset.m, b.dataset.del); render(); });
@@ -631,20 +653,22 @@ function renderWeight() {
   const toGo = Math.round((cur - p.goalWeightKg) * 10) / 10;
   $view.innerHTML = `
     <div class="topbar"><h1>體重</h1></div>
+    <section class="hero weight-hero">
+      <div class="hero-lbl">目前體重</div>
+      <div class="hero-row">
+        <div><span class="hero-num num">${esc(cur)}</span> 公斤</div>
+        <div class="hero-side num">目標 ${esc(p.goalWeightKg)}<br>${toGo > 0 ? `還差 ${toGo}` : '已達成 🎉'}</div>
+      </div>
+      ${ws.length ? `<p class="hero-note">從 ${esc(first)} 公斤開始，變化 <b class="num">${(Math.round((cur - first) * 10) / 10).toFixed(1)}</b> 公斤</p>` : ''}
+    </section>
     <section class="card">
-      <label class="field"><span>今天的體重（公斤）</span>
+      <label class="field" style="margin:0"><span>今天的體重（公斤）</span>
         <div class="row2" style="grid-template-columns:1fr auto">
           <input class="input num" data-w type="number" inputmode="decimal" step="0.1" min="20" max="300" value="${esc(todayW ? todayW.kg : '')}" placeholder="${esc(cur)}">
           <button class="btn primary" data-wsave>${todayW ? '更新' : '記錄'}</button>
         </div>
       </label>
       <div class="err" data-werr hidden></div>
-      <div class="kpis">
-        <div><b class="num">${esc(cur)}</b><span>目前</span></div>
-        <div><b class="num">${esc(p.goalWeightKg)}</b><span>目標</span></div>
-        <div><b class="num">${toGo > 0 ? toGo : '達成🎉'}</b><span>${toGo > 0 ? '還差（公斤）' : '恭喜'}</span></div>
-      </div>
-      ${ws.length ? `<p class="small muted" style="margin:10px 0 0;text-align:center">從 ${esc(first)} 公斤開始，已經變化 <b class="num">${(Math.round((cur - first) * 10) / 10).toFixed(1)}</b> 公斤</p>` : ''}
     </section>
     <section class="card">${weightChart(ws, p.goalWeightKg)}</section>
     ${ws.length ? `<div class="group-title">歷史記錄</div><section class="card" style="padding:4px 14px"><ul class="wlist">
@@ -670,7 +694,9 @@ function renderSetup(first) {
   const v = k => esc(p[k] ?? '');
   $view.innerHTML = `
     ${first ? `<div class="welcome"><h1>歡迎使用${CHANNEL.appName} 🥗</h1>
-      <p>先填一些基本資料，我會幫你算出每天、每餐該吃多少。</p></div>`
+      <p>先填一些基本資料，我會幫你算出每天、每餐該吃多少。</p></div>
+      ${isStandalone() ? '' : `<button type="button" class="install-link" data-install>
+        <span class="install-ico">📲</span><span><b>建議先加入主畫面，再填資料</b><br><span class="small muted">按這裡看教學，之後就能像 App 一樣打開</span></span><span class="chev">›</span></button>`}`
       : `<div class="topbar"><h1>我的設定</h1></div>`}
     <form class="card" data-form novalidate>
       <div class="field"><span>性別</span>
@@ -722,6 +748,7 @@ function renderSetup(first) {
       <p class="note">飲控小幫手的建議僅供參考，不能取代醫師或營養師的專業意見</p>`}`;
   bindSync($view);
   bindHealth($view);
+  $view.querySelector('[data-install]')?.addEventListener('click', openInstallGuide);
   $view.querySelector('[data-board]')?.addEventListener('click', openBoard);
   $view.querySelector('[data-locoff]')?.addEventListener('click', () => {
     locConsent.set(false); placeCache = null; toast('已停止使用定位，下次會先詢問你'); render();
